@@ -89,3 +89,39 @@ def test_iter_documents_can_be_restricted_to_an_extension_set(tmp_path: Path):
     )
     docs = iter_documents(tmp_path, extensions=(".md", ".txt"))
     assert {name for name, _ in docs} == {"a.md", "b.txt"}
+
+
+def test_strip_html_tags_drops_script_and_style_contents_entirely():
+    html = "<p>Visible text</p><script>var x = 1;</script><style>.a{color:red}</style>"
+    cleaned = strip_html_tags(html)
+    assert "var x" not in cleaned
+    assert "color:red" not in cleaned
+    assert "Visible text" in cleaned
+
+
+def test_strip_html_tags_decodes_common_entities():
+    assert strip_html_tags("Tom &amp; Jerry &lt;3") == "Tom & Jerry <3"
+
+
+def test_strip_control_characters_removes_non_printing_bytes_but_keeps_newlines_and_tabs():
+    from rag_assistant.loaders import strip_control_characters
+
+    text = "a\x00b\x0cc\td\ne"
+    assert strip_control_characters(text) == "ab" + "c\td\ne"
+
+
+def test_load_document_supports_html(tmp_path: Path):
+    html = tmp_path / "page.html"
+    html.write_text(
+        "<html><body><p>Hello <b>world</b></p></body></html>", encoding="utf-8"
+    )
+    cleaned = load_document(html)
+    assert "<p>" not in cleaned
+    assert "Hello" in cleaned and "world" in cleaned
+
+
+def test_iter_documents_can_include_html(tmp_path: Path):
+    (tmp_path / "a.md").write_text("markdown", encoding="utf-8")
+    (tmp_path / "b.html").write_text("<p>html</p>", encoding="utf-8")
+    docs = iter_documents(tmp_path, extensions=(".md", ".html"))
+    assert {name for name, _ in docs} == {"a.md", "b.html"}

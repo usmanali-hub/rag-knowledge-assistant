@@ -9,6 +9,7 @@ demo:
 	$(PY) -m rag_assistant ask "Why normalise vectors to unit length?"
 	$(PY) -m rag_assistant eval
 	$(PY) scripts/latency_benchmark.py --repeats 3
+	$(PY) scripts/chunk_size_experiment.py
 
 test:
 	$(PY) -m pytest -q

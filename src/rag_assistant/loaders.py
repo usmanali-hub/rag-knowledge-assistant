@@ -16,8 +16,20 @@ from pathlib import Path
 
 _FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 _HTML_TAG = re.compile(r"<[^>]+>")
+_HTML_SCRIPT_OR_STYLE = re.compile(
+    r"<(script|style)\b[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE
+)
+_HTML_ENTITIES = {
+    "&amp;": "&",
+    "&lt;": "<",
+    "&gt;": ">",
+    "&quot;": '"',
+    "&#39;": "'",
+    "&nbsp;": " ",
+}
 _BLANK_RUN = re.compile(r"\n{3,}")
 _TRAILING_SPACE = re.compile(r"[ \t]+\n")
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def strip_frontmatter(text: str) -> str:
@@ -31,15 +43,33 @@ def strip_frontmatter(text: str) -> str:
 
 
 def strip_html_tags(text: str) -> str:
-    """Remove HTML/XML-style tags, keeping the text between them.
+    """Remove HTML/XML-style tags (and their script/style contents), keeping the rest of the text.
 
-    A naive corpus loader that chunks raw HTML ends up with chunks that are mostly markup, which
-    both wastes retrieval budget on tokens no question will ever match and pads the embedder's
-    vocabulary with angle-bracket noise. This does not attempt to parse HTML correctly (an
-    unescaped ``<`` inside a code sample would be mangled); it is a best-effort text extractor,
-    good enough for the lightly-tagged notes this corpus is built from.
+    ``<script>``/``<style>`` bodies are dropped entirely rather than having their tags stripped
+    and their contents kept: JavaScript and CSS are not prose a question could be about, and
+    leaving them in would pollute both the chunk text and the embedder's vocabulary with code
+    tokens that happen to share no meaning with anything a reader would ask. This does not attempt
+    to parse HTML correctly (an unescaped ``<`` inside a code sample would be mangled); it is a
+    best-effort text extractor, good enough for the lightly-tagged notes this corpus is built from.
+    HTML entities for the handful of characters tags themselves use (``&amp;``, ``&lt;``, ...) are
+    decoded afterward, so a literal ``&lt;div&gt;`` in the source text is not left encoded.
     """
-    return _HTML_TAG.sub(" ", text)
+    text = _HTML_SCRIPT_OR_STYLE.sub(" ", text)
+    text = _HTML_TAG.sub(" ", text)
+    for entity, char in _HTML_ENTITIES.items():
+        text = text.replace(entity, char)
+    return text
+
+
+def strip_control_characters(text: str) -> str:
+    """Remove non-printing control characters, keeping tab and newline.
+
+    Documents pulled from a PDF extractor, a database export, or a copy-paste from a PDF viewer
+    sometimes carry stray control bytes (form feeds, null bytes) that are invisible when a human
+    reads the text but can land inside a chunk and corrupt an exact-match comparison in a test or
+    an eval case that checks for a substring.
+    """
+    return _CONTROL_CHARS.sub("", text)
 
 
 def normalize_whitespace(text: str) -> str:
@@ -58,10 +88,15 @@ def clean_document(text: str) -> str:
     """The standard cleaning pipeline applied to every loaded document, in a fixed order.
 
     Front matter is stripped first since it is often itself wrapped in a line that could be
-    mistaken for other markup; HTML tags second; whitespace normalised last, since both earlier
-    steps can themselves introduce blank lines where a tag or a front-matter block used to be.
+    mistaken for other markup; HTML tags second; control characters third, since a stray control
+    byte can otherwise land inside what strip_html_tags treats as an opening ``<``; whitespace
+    normalised last, since every earlier step can itself introduce blank lines where a tag,
+    front-matter block or control character used to be.
     """
-    return normalize_whitespace(strip_html_tags(strip_frontmatter(text)))
+    text = strip_frontmatter(text)
+    text = strip_html_tags(text)
+    text = strip_control_characters(text)
+    return normalize_whitespace(text)
 
 
 # Extensions this loader knows how to read as plain text. Both read identically today (there is
@@ -76,7 +111,11 @@ def load_text(path: Path) -> str:
     return clean_document(path.read_text(encoding="utf-8"))
 
 
-_LOADERS = {".md": load_markdown, ".txt": load_text}
+def load_html(path: Path) -> str:
+    return clean_document(path.read_text(encoding="utf-8"))
+
+
+_LOADERS = {".md": load_markdown, ".txt": load_text, ".html": load_html}
 
 
 def load_document(path: Path) -> str:

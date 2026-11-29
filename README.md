@@ -91,7 +91,7 @@ the start rather than being added later to patch a blind spot.
 
 | Stage | Module | Notes |
 |---|---|---|
-| Load & clean | `loaders.iter_documents` | Picks a reader by extension, strips front matter/HTML, normalises whitespace |
+| Load & clean | `loaders.iter_documents` | `.md`/`.txt`/`.html` readers; strips front matter, HTML (incl. script/style bodies), control chars, normalises whitespace |
 | Chunk | `text.chunk_words` | Word windows with overlap; validated arguments |
 | Keyword search | `bm25.BM25` | Written from the formula: IDF, saturating term frequency, length normalisation |
 | Vector search | `embeddings.LSAEmbedder`, `HashingEmbedder` | Offline LSA (TF-IDF + SVD) and signed feature hashing; `Embedder` protocol for real models |
@@ -126,6 +126,36 @@ What this shows:
 
 CI runs `test_retrieval_regression_guards` and a check that LSA clearly beats hashing on paraphrases,
 so a change to chunking, embeddings or fusion cannot quietly make retrieval worse.
+
+### Chunk size vs. answer quality
+
+`python scripts/chunk_size_experiment.py` holds the retrieval mode fixed (hybrid) and instead sweeps the
+chunk window itself, to separate "which retrieval mode is best" from "how should the corpus be cut up"
+- two different questions this project had been answering only the first of:
+
+| size | overlap | chunks | recall@3 | mrr |
+|---|---|---|---|---|
+| 20 | 5 | 133 | 0.840 | 0.733 |
+| 40 | 10 | 66 | 0.820 | 0.780 |
+| 80 | 20 | 40 | 0.920 | 0.803 |
+| 160 | 40 | 20 | 0.900 | 0.813 |
+| 320 | 80 | 20 | 0.900 | 0.813 |
+
+What this shows:
+
+- **Too small is worse than the default.** 20-word chunks score lowest on both metrics: a window that
+  small often splits a question's answer across two chunks, so neither one scores as clearly relevant.
+- **Quality plateaus, it does not keep improving, once chunks are large enough to hold a whole
+  passage.** 80 words (this repo's default) is close to the best recall@3 in this sweep; doubling and
+  quadrupling it past that buys no further recall and a slightly higher MRR, while quietly throwing away
+  what chunk-level citations are for - a 320-word "chunk" citing one source number is a much vaguer
+  pointer back to the source than an 80-word one.
+- **More chunks is not automatically better.** The smallest setting has over 6x the chunks of the
+  largest, yet scores lowest - chunk count alone says nothing about retrieval quality; what a chunk
+  actually contains does.
+- **Limits:** swept on this project's own small, self-written corpus and questions, same caveat as the
+  mode comparison above - treat the shape of the curve (worse at the extremes, flat once chunks are
+  passage-sized) as the finding, not the exact numbers.
 
 ### Held-out check on text I did not write
 
