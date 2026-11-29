@@ -73,10 +73,25 @@ repeats, so this measures speed, not retrieval quality):
   from a hosted model.
 * The numbers move with the machine and its load; re-run the script before quoting them.
 
+## Corpus, use case and questions
+
+The use case this toolkit targets is a small internal knowledge base: a team's own engineering
+notes, answered with citations instead of a web search. `data/corpus/` is 20 short markdown
+documents written for that purpose - one topic per file (BM25, chunking, Kubernetes, rate limits,
+and so on), long enough to need retrieval but small enough to read end to end while checking an
+answer by hand.
+
+`evals/questions.json` is 50 hand-written questions against that corpus, deliberately split into
+two kinds (see Evaluation below): questions that reuse the answer passage's own words, and
+questions phrased to avoid them. A retrieval evaluation that only ever asks lexical questions
+can't tell a keyword matcher from a system that understands the text, so both kinds exist from
+the start rather than being added later to patch a blind spot.
+
 ## How it works
 
 | Stage | Module | Notes |
 |---|---|---|
+| Load & clean | `loaders.iter_documents` | Picks a reader by extension, strips front matter/HTML, normalises whitespace |
 | Chunk | `text.chunk_words` | Word windows with overlap; validated arguments |
 | Keyword search | `bm25.BM25` | Written from the formula: IDF, saturating term frequency, length normalisation |
 | Vector search | `embeddings.LSAEmbedder`, `HashingEmbedder` | Offline LSA (TF-IDF + SVD) and signed feature hashing; `Embedder` protocol for real models |

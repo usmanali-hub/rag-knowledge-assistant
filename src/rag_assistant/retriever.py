@@ -9,6 +9,7 @@ import numpy as np
 
 from .bm25 import BM25
 from .embeddings import Embedder, HashingEmbedder
+from .loaders import iter_documents
 from .text import Chunk, chunk_words
 
 
@@ -35,10 +36,22 @@ def reciprocal_rank_fusion(
     return fused
 
 
-def load_corpus(directory: str | Path, size: int = 80, overlap: int = 20) -> list[Chunk]:
+def load_corpus(
+    directory: str | Path,
+    size: int = 80,
+    overlap: int = 20,
+    extensions: tuple[str, ...] = (".md",),
+) -> list[Chunk]:
+    """Load, clean and chunk every document under ``directory``.
+
+    Loading (reading the right way per extension) and cleaning (stripping front matter, tags and
+    excess whitespace) now happen in :mod:`rag_assistant.loaders`, ahead of chunking - previously
+    this function read each file's raw bytes directly, so a document's YAML front matter or HTML
+    markup ended up inside retrievable chunks instead of being filtered out first.
+    """
     chunks: list[Chunk] = []
-    for path in sorted(Path(directory).glob("*.md")):
-        chunks.extend(chunk_words(path.read_text(encoding="utf-8"), path.name, size, overlap))
+    for name, text in iter_documents(directory, extensions):
+        chunks.extend(chunk_words(text, name, size, overlap))
     return chunks
 
 
