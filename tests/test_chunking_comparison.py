@@ -1,5 +1,19 @@
+import importlib.util
+from pathlib import Path
 
-from scripts.chunking_strategy_comparison import format_table, run
+# Imported by file path, not as a package: no scripts/__init__.py exists, and this repo's
+# pytest config only puts "src" on pythonpath, not the repo root - `pytest -q` (what CI runs)
+# relies on neither cwd nor the repo root being on sys.path, unlike `python -m pytest`, which adds
+# cwd automatically. latency_benchmark.py's own test uses the same pattern for the same reason.
+SPEC = importlib.util.spec_from_file_location(
+    "chunking_strategy_comparison",
+    Path(__file__).resolve().parents[1] / "scripts" / "chunking_strategy_comparison.py",
+)
+assert SPEC is not None and SPEC.loader is not None
+chunking_strategy_comparison = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(chunking_strategy_comparison)
+format_table = chunking_strategy_comparison.format_table
+run = chunking_strategy_comparison.run
 
 
 def test_chunking_strategy_comparison_runs():
