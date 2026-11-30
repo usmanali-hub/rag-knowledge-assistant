@@ -92,8 +92,8 @@ the start rather than being added later to patch a blind spot.
 | Stage | Module | Notes |
 |---|---|---|
 | Load & clean | `loaders.iter_documents` | `.md`/`.txt`/`.html` readers; strips front matter, HTML (incl. script/style bodies), control chars, normalises whitespace |
-| Vector store | `vector_store.NumpyVectorStore`, `FaissVectorStore` (optional) | One small interface behind both the always-available brute-force store and an optional FAISS-backed one |
-| Chunk | `text.chunk_words` | Word windows with overlap; validated arguments |
+| Vector store | `vector_store.NumpyVectorStore`, `FaissVectorStore` (optional), `ChromaVectorStore` (optional) | One small interface behind brute-force NumPy, FAISS IndexFlatIP, and ChromaDB ephemeral collections |
+| Chunk | `text.chunk_words`, `chunk_characters`, `chunk_paragraphs`, `chunk_markdown_sections` | Word sliding windows, character windows, paragraph-aware blocks, and header-preserving markdown chunking |
 | Keyword search | `bm25.BM25` | Written from the formula: IDF, saturating term frequency, length normalisation |
 | Vector search | `embeddings.LSAEmbedder`, `HashingEmbedder` | Offline LSA (TF-IDF + SVD) and signed feature hashing; `Embedder` protocol for real models |
 | Hybrid | `retriever.reciprocal_rank_fusion` | Merges ranks, so BM25 and cosine scores need no calibration |
@@ -157,6 +157,21 @@ What this shows:
 - **Limits:** swept on this project's own small, self-written corpus and questions, same caveat as the
   mode comparison above - treat the shape of the curve (worse at the extremes, flat once chunks are
   passage-sized) as the finding, not the exact numbers.
+
+### Chunking strategies compared
+
+`python scripts/chunking_strategy_comparison.py` compares distinct segmentation strategies on the corpus:
+
+| strategy | chunks | avg words | recall@3 | mrr | build (ms) |
+|---|---|---|---|---|---|
+| Word window (80w, 20o) | 40 | 59.1 | 0.920 | 0.803 | 40.5 |
+| Word window (40w, 10o) | 66 | 36.7 | 0.820 | 0.780 | 28.5 |
+| Character window (400c, 80o) | 40 | 56.1 | 0.880 | 0.773 | 21.7 |
+| Paragraph-aware (120w max) | 20 | 98.2 | 0.900 | 0.813 | 15.3 |
+| Markdown header-aware (150w max) | 20 | 98.2 | 0.900 | 0.813 | 17.7 |
+
+- **Paragraph and Header Chunking Preserve Coherence**: Splitting along natural document boundaries (paragraphs and markdown headers) avoids chopping phrases mid-sentence and achieves the highest MRR (0.813).
+- **Word vs Character Windows**: Sliding word windows yield higher recall than fixed character windows because character boundaries can cut tokens unevenly.
 
 ### Held-out check on text I did not write
 

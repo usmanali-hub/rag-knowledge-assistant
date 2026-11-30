@@ -97,3 +97,50 @@ class FaissVectorStore:
             for i, s in zip(ids[0], scores[0], strict=True)
             if i != -1
         ]
+
+
+class ChromaVectorStore:
+    """Vector store backed by ChromaDB's in-memory ephemeral client.
+
+    Uses an in-memory Chroma collection configured for cosine distance.
+    Raises ``ImportError`` with an actionable message if ``chromadb`` is not installed.
+    """
+
+    def __init__(self, collection_name: str = "rag_knowledge_chunks") -> None:
+        try:
+            import chromadb  # type: ignore[import-not-found]
+        except (
+            ImportError
+        ) as exc:  # pragma: no cover - exercised only without the extra installed
+            raise ImportError(
+                "ChromaVectorStore needs the 'chromadb' package: pip install rag-knowledge-assistant[vectorstores]"
+            ) from exc
+        self._chromadb = chromadb
+        self._client = chromadb.EphemeralClient()
+        self._collection = self._client.get_or_create_collection(
+            name=collection_name, metadata={"hnsw:space": "cosine"}
+        )
+        self._count = 0
+
+    def add(self, vectors: np.ndarray) -> None:
+        if len(vectors) == 0:
+            return
+        embeddings = np.ascontiguousarray(vectors, dtype="float32").tolist()
+        ids = [str(self._count + i) for i in range(len(embeddings))]
+        self._collection.add(ids=ids, embeddings=embeddings)
+        self._count += len(embeddings)
+
+    def search(self, query: np.ndarray, k: int) -> list[tuple[int, float]]:
+        if self._count == 0:
+            return []
+        k = min(k, self._count)
+        q = np.ascontiguousarray(query, dtype="float32").tolist()
+        results = self._collection.query(query_embeddings=[q], n_results=k)
+        ids = results.get("ids", [[]])[0]
+        distances = results.get("distances", [[]])[0]
+        # Cosine similarity = 1.0 - cosine_distance in Chroma
+        return [
+            (int(idx), float(1.0 - dist))
+            for idx, dist in zip(ids, distances, strict=True)
+        ]
+

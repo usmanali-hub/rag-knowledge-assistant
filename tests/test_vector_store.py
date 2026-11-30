@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from rag_assistant.vector_store import FaissVectorStore, NumpyVectorStore
+from rag_assistant.vector_store import (
+    ChromaVectorStore,
+    FaissVectorStore,
+    NumpyVectorStore,
+)
 
 faiss = pytest.importorskip(
     "faiss", reason="faiss-cpu is an optional extra; see pyproject.toml"
@@ -94,3 +98,22 @@ def test_tied_scores_can_produce_different_but_equally_valid_orderings():
     numpy_scores = sorted(score for _, score in numpy_store.search(query, k=5))
     faiss_scores = sorted(score for _, score in faiss_store.search(query, k=5))
     assert numpy_scores == pytest.approx(faiss_scores, abs=1e-4)
+
+
+def test_chroma_store_search_and_ranking():
+    pytest.importorskip("chromadb", reason="chromadb is an optional extra")
+    vectors = _random_unit_vectors(15, 8, seed=42)
+    store = ChromaVectorStore(collection_name="test_ephemeral_collection")
+    store.add(vectors)
+    results = store.search(vectors[3], k=3)
+    assert len(results) == 3
+    # Top match should be the exact query vector
+    assert results[0][0] == 3
+    assert results[0][1] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_chroma_store_empty():
+    pytest.importorskip("chromadb", reason="chromadb is an optional extra")
+    store = ChromaVectorStore(collection_name="test_empty_collection")
+    assert store.search(np.zeros(8), k=3) == []
+
