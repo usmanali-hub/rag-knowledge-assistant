@@ -73,7 +73,7 @@ class FaissVectorStore:
 
     def __init__(self, dim: int) -> None:
         try:
-            import faiss
+            import faiss  # type: ignore[import-not-found]
         except (
             ImportError
         ) as exc:  # pragma: no cover - exercised only without the extra installed
