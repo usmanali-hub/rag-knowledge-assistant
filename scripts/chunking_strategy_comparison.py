@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -93,7 +93,7 @@ def format_table(rows: list[dict[str, str | float | int]]) -> str:
     if not rows:
         return ""
     # Find recall key
-    recall_key = next((k for k in rows[0].keys() if k.startswith("recall@")), "recall@3")
+    recall_key = next((k for k in rows[0] if k.startswith("recall@")), "recall@3")
     lines = [
         f"| strategy | chunks | avg words | {recall_key} | mrr | build (ms) |",
         "|---|---|---|---|---|---|",

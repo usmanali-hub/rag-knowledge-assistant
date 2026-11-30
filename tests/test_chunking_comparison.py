@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from scripts.chunking_strategy_comparison import format_table, run
 

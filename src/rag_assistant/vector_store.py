@@ -136,8 +136,8 @@ class ChromaVectorStore:
         k = min(k, self._count)
         q = np.ascontiguousarray(query, dtype="float32").tolist()
         results = self._collection.query(query_embeddings=[q], n_results=k)
-        ids = results.get("ids", [[]])[0]
-        distances = results.get("distances", [[]])[0]
+        ids = (results.get("ids") or [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
         # Cosine similarity = 1.0 - cosine_distance in Chroma
         return [
             (int(idx), float(1.0 - dist))
