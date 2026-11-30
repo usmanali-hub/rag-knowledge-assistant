@@ -92,6 +92,7 @@ the start rather than being added later to patch a blind spot.
 | Stage | Module | Notes |
 |---|---|---|
 | Load & clean | `loaders.iter_documents` | `.md`/`.txt`/`.html` readers; strips front matter, HTML (incl. script/style bodies), control chars, normalises whitespace |
+| Vector store | `vector_store.NumpyVectorStore`, `FaissVectorStore` (optional) | One small interface behind both the always-available brute-force store and an optional FAISS-backed one |
 | Chunk | `text.chunk_words` | Word windows with overlap; validated arguments |
 | Keyword search | `bm25.BM25` | Written from the formula: IDF, saturating term frequency, length normalisation |
 | Vector search | `embeddings.LSAEmbedder`, `HashingEmbedder` | Offline LSA (TF-IDF + SVD) and signed feature hashing; `Embedder` protocol for real models |
@@ -209,6 +210,44 @@ change in MRR, so a gain that is inside the noise is labelled as such:
 Tuning helps when one ranker is much weaker (hashing: trust BM25 more). For the stronger embedders the
 weight picked on 25 dev questions did not transfer, and for pretrained vectors it overfit and hurt the
 held-out half. The default weight of 1.0 is the safer choice at this sample size.
+
+## Vector store: brute force vs. FAISS
+
+Dense search has always been one in-memory matrix multiply against every chunk vector. That is
+named here as `NumpyVectorStore`, one implementation of a small `VectorStore` interface, alongside
+an optional `FaissVectorStore` (`pip install rag-knowledge-assistant[vectorstores]`) backed by
+FAISS's `IndexFlatIP`. Both do *exact* search today - FAISS's real advantage, an approximate index
+(IVF/HNSW), only pays off past a scale this project's corpus does not reach - but this is the
+groundwork a growing corpus would actually need, with a real vector library's API already in place
+behind an interface the retriever does not have to know about.
+
+`python scripts/vector_store_benchmark.py` scales this project's own 40-chunk corpus up by
+repeating it, same as `latency_benchmark.py`, and checks that both stores' top-5 results agree:
+
+| chunks | numpy (ms) | faiss (ms) | top-5 agree |
+|---|---|---|---|
+| 40 | 0.009 | 0.011 | True |
+| 400 | 0.019 | 0.020 | False |
+| 4000 | 0.075 | 0.035 | False |
+
+What this shows:
+
+- **At the corpus's real size (40 chunks, no repetition) the two stores agree exactly** and run at
+  effectively the same speed - there is no benefit yet to the extra dependency.
+- **"top-5 agree" turns `False` once the corpus is a repeated copy of itself**, and the cause is
+  not a bug in either store: the repeated texts produce many chunks with *identical* vectors, so
+  several chunks are genuinely tied for 5th place by score. The two stores pick different (equally
+  correct) chunks among that tie, because FAISS's internal tie-breaking order has nothing to do
+  with NumPy's index order. Printing the actual scores alongside the ids confirms this - every
+  score the two stores return agrees to float32 precision; only *which* tied id comes back differs.
+  This is why `latency_benchmark.py`'s scaling trick (repeat the corpus to test speed at scale) is
+  a bad fit for testing agreement between two rankers: real growth adds new, distinct chunks,
+  duplicating the existing ones instead manufactures ties that would not occur in a real larger
+  corpus.
+- **FAISS does not win on speed until 4,000 chunks** here (0.035ms vs 0.075ms), and loses slightly
+  at smaller sizes - call overhead into a C++ library costs more than Python finishing a tiny
+  matrix multiply does, until there is enough work to amortise it. Re-run the script before
+  quoting these numbers; like the retrieval latency benchmark, they move with the machine.
 
 ## Using a real model
 
