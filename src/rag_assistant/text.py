@@ -3,14 +3,44 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 STOPWORDS = frozenset(
     {
-        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "how", "in", "is", "it",
-        "of", "on", "or", "that", "the", "this", "to", "was", "what", "when", "which", "who",
-        "why", "with", "do", "does", "can", "i", "you",
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "how",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "what",
+        "when",
+        "which",
+        "who",
+        "why",
+        "with",
+        "do",
+        "does",
+        "can",
+        "i",
+        "you",
     }
 )
 
@@ -22,18 +52,30 @@ def tokenize(text: str, drop_stopwords: bool = True) -> list[str]:
 
 @dataclass(frozen=True)
 class Chunk:
-    """A slice of a source document that can be retrieved and cited."""
+    """A slice of a source document that can be retrieved and cited.
+
+    ``metadata`` is an open string-keyed dict (empty by default, so every existing call site that
+    builds a ``Chunk`` without it keeps working unchanged) for whatever a loader or caller wants
+    to attach and later filter search results by - a document category, its file extension, an
+    ingestion date. Chunking functions themselves attach none of it; ``load_corpus`` is where a
+    real pipeline tags chunks with metadata drawn from the document they came from. Equality still
+    works (``==`` compares dicts fine field by field); nothing here calls ``hash()`` on a ``Chunk``,
+    which is the only operation a dict field would actually break.
+    """
 
     source: str
     index: int
     text: str
+    metadata: dict[str, str] = field(default_factory=dict)
 
     @property
     def id(self) -> str:
         return f"{self.source}#{self.index}"
 
 
-def chunk_words(text: str, source: str, size: int = 80, overlap: int = 20) -> list[Chunk]:
+def chunk_words(
+    text: str, source: str, size: int = 80, overlap: int = 20
+) -> list[Chunk]:
     """Split ``text`` into windows of ``size`` words that share ``overlap`` words.
 
     Overlap keeps sentences that straddle a boundary retrievable from at least one chunk.
@@ -55,7 +97,9 @@ def chunk_words(text: str, source: str, size: int = 80, overlap: int = 20) -> li
     return chunks
 
 
-def chunk_characters(text: str, source: str, size: int = 400, overlap: int = 80) -> list[Chunk]:
+def chunk_characters(
+    text: str, source: str, size: int = 400, overlap: int = 80
+) -> list[Chunk]:
     """Split ``text`` into character windows of ``size`` sharing ``overlap`` characters."""
     if size <= 0:
         raise ValueError("size must be positive")
@@ -113,7 +157,9 @@ def chunk_paragraphs(text: str, source: str, max_words: int = 120) -> list[Chunk
         if para_words > max_words:
             flush()
             # Split overly long paragraph into word chunks
-            sub_chunks = chunk_words(para, source=source, size=max_words, overlap=max(1, max_words // 4))
+            sub_chunks = chunk_words(
+                para, source=source, size=max_words, overlap=max(1, max_words // 4)
+            )
             for sc in sub_chunks:
                 chunks.append(Chunk(source=source, index=len(chunks), text=sc.text))
         elif current_count + para_words > max_words:
@@ -128,7 +174,9 @@ def chunk_paragraphs(text: str, source: str, max_words: int = 120) -> list[Chunk
     return chunks
 
 
-def chunk_markdown_sections(text: str, source: str, max_words: int = 150) -> list[Chunk]:
+def chunk_markdown_sections(
+    text: str, source: str, max_words: int = 150
+) -> list[Chunk]:
     """Split markdown text into semantic sections based on header lines (# to ######),
     preserving header hierarchy as context prefix for retrieved chunks.
     """
@@ -165,7 +213,12 @@ def chunk_markdown_sections(text: str, source: str, max_words: int = 150) -> lis
             chunks.append(Chunk(source=source, index=len(chunks), text=full_text))
         else:
             # Sub-chunk while retaining header
-            sub_chunks = chunk_words(body_text, source=source, size=max_words - len(header.split()), overlap=20)
+            sub_chunks = chunk_words(
+                body_text,
+                source=source,
+                size=max_words - len(header.split()),
+                overlap=20,
+            )
             for sc in sub_chunks:
                 t = f"{header}\n{sc.text}".strip() if header else sc.text
                 chunks.append(Chunk(source=source, index=len(chunks), text=t))

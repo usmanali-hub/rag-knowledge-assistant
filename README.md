@@ -99,6 +99,7 @@ the start rather than being added later to patch a blind spot.
 | Hybrid | `retriever.reciprocal_rank_fusion` | Merges ranks, so BM25 and cosine scores need no calibration |
 | Generate | `generate.LLMAnswerer`, `ExtractiveAnswerer` | Grounded prompt with `[source#chunk]` citations; wraps any `complete(prompt) -> str` |
 | Evaluate | `evaluate.evaluate` | recall@k and MRR over labelled questions |
+| Metadata | `categories.category_for`, `Chunk.metadata` | Every chunk is tagged `category`/`source_type`; `Retriever.search(..., metadata_filter=...)` narrows results to matching chunks |
 
 ## Evaluation
 
@@ -263,6 +264,46 @@ What this shows:
   at smaller sizes - call overhead into a C++ library costs more than Python finishing a tiny
   matrix multiply does, until there is enough work to amortise it. Re-run the script before
   quoting these numbers; like the retrieval latency benchmark, they move with the machine.
+
+## Metadata filtering
+
+`load_corpus` tags every chunk with `category` (`retrieval`/`llm`/`infra`, from `categories.py`'s
+explicit, hand-written mapping of this corpus's 20 documents) and `source_type` (the file
+extension). `Retriever.search` takes an optional `metadata_filter` dict and narrows its ranked
+results to chunks matching every key/value pair given - filtering happens after scoring, against
+the one index built over the whole corpus, so a filtered search costs the same as an unfiltered
+one; see the docstring on `search` for why that tradeoff was chosen over indexing per metadata
+value.
+
+`python scripts/metadata_filter_demo.py` picks a query that genuinely has relevant passages in two
+different categories ("how does caching reduce cost" matches both an HTTP/application cache
+article tagged `infra` and a prompt-caching article tagged `llm`) to show filtering actually change
+which chunks come back, not just restrict an already-narrow result set to itself:
+
+```
+Query: "how does caching reduce cost"
+
+Unfiltered (top 5):
+  caching.md#1                   category=infra
+  fine-tuning.md#1               category=llm
+  caching.md#0                   category=infra
+  sql-indexes.md#0               category=infra
+  ci-cd.md#0                     category=infra
+
+Filtered to category=infra:
+  caching.md#1                   category=infra
+  caching.md#0                   category=infra
+  sql-indexes.md#0               category=infra
+  ci-cd.md#0                     category=infra
+  monitoring.md#0                category=infra
+
+Filtered to category=llm:
+  fine-tuning.md#1               category=llm
+  agents.md#0                    category=llm
+  agents.md#1                    category=llm
+  evaluation.md#0                category=llm
+  evaluation.md#1                category=llm
+```
 
 ## Using a real model
 

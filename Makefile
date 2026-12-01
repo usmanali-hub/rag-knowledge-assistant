@@ -11,6 +11,7 @@ demo:
 	$(PY) scripts/latency_benchmark.py --repeats 3
 	$(PY) scripts/chunk_size_experiment.py
 	$(PY) scripts/vector_store_benchmark.py || echo "(skipped: install the vectorstores extra for this step)"
+	$(PY) scripts/metadata_filter_demo.py
 
 test:
 	$(PY) -m pytest -q

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
 from .bm25 import BM25
+from .categories import category_for
 from .embeddings import Embedder, HashingEmbedder
 from .loaders import iter_documents
 from .text import Chunk, chunk_words
@@ -41,6 +42,7 @@ def load_corpus(
     size: int = 80,
     overlap: int = 20,
     extensions: tuple[str, ...] = (".md",),
+    tag_metadata: bool = True,
 ) -> list[Chunk]:
     """Load, clean and chunk every document under ``directory``.
 
@@ -48,10 +50,30 @@ def load_corpus(
     excess whitespace) now happen in :mod:`rag_assistant.loaders`, ahead of chunking - previously
     this function read each file's raw bytes directly, so a document's YAML front matter or HTML
     markup ended up inside retrievable chunks instead of being filtered out first.
+
+    Each chunk is tagged with ``metadata`` (``source_type``, the file's extension, and
+    ``category``, from :mod:`rag_assistant.categories`) so ``Retriever.search``'s
+    ``metadata_filter`` has something real to filter on. A filename ``categories.py`` doesn't
+    recognise (any ad hoc directory, such as a test fixture, rather than this project's own
+    corpus) gets ``category: "uncategorized"`` instead of raising - ``category_for`` itself stays
+    strict for a caller who wants that, but a general-purpose loader failing on an arbitrary
+    directory would make it unusable for anything but this one corpus. Pass ``tag_metadata=False``
+    to skip metadata tagging entirely.
     """
     chunks: list[Chunk] = []
     for name, text in iter_documents(directory, extensions):
-        chunks.extend(chunk_words(text, name, size, overlap))
+        document_chunks = chunk_words(text, name, size, overlap)
+        if tag_metadata:
+            try:
+                category = category_for(name)
+            except KeyError:
+                category = "uncategorized"
+            metadata = {
+                "source_type": Path(name).suffix.lstrip("."),
+                "category": category,
+            }
+            document_chunks = [replace(c, metadata=metadata) for c in document_chunks]
+        chunks.extend(document_chunks)
     return chunks
 
 
@@ -70,8 +92,25 @@ class Retriever:
         return list(np.argsort(-scores, kind="stable"))
 
     def search(
-        self, query: str, k: int = 3, mode: str = "hybrid", keyword_weight: float = 1.0
+        self,
+        query: str,
+        k: int = 3,
+        mode: str = "hybrid",
+        keyword_weight: float = 1.0,
+        metadata_filter: dict[str, str] | None = None,
     ) -> list[Hit]:
+        """Search, optionally restricted to chunks whose metadata matches every key/value pair
+        in ``metadata_filter`` (e.g. ``{"category": "retrieval"}``).
+
+        Filtering happens by narrowing the already-ranked order to matching indices, not by
+        re-indexing a subset of chunks: BM25's IDF and the embedder's vocabulary are both fit
+        once, over the whole corpus, at ``Retriever.__init__`` time, so every query is scored
+        against the same full index regardless of filter - only which results are *returned*
+        changes. This keeps a filtered search as cheap as an unfiltered one (no new index to
+        build per filter) at the cost of still scoring chunks that end up excluded; for a corpus
+        large enough for that to matter, filtering before indexing (a separate ``Retriever`` per
+        metadata value) would trade a larger index-build cost for a cheaper per-query one.
+        """
         keyword = np.array(self._bm25.scores(query))
         vector = self._matrix @ self.embedder.embed([query])[0]
         if mode == "bm25":
@@ -86,4 +125,13 @@ class Retriever:
             order = self._rank(score)
         else:
             raise ValueError(f"unknown mode: {mode!r}")
+
+        if metadata_filter:
+            order = [
+                i for i in order if _matches(self.chunks[i].metadata, metadata_filter)
+            ]
         return [Hit(self.chunks[i], float(score[i])) for i in order[:k]]
+
+
+def _matches(metadata: dict[str, str], metadata_filter: dict[str, str]) -> bool:
+    return all(metadata.get(key) == value for key, value in metadata_filter.items())
