@@ -305,6 +305,50 @@ Filtered to category=llm:
   evaluation.md#1                category=llm
 ```
 
+## Hybrid search's vector store
+
+The dense leg of search (and so hybrid's fusion input) now goes through a pluggable
+`VectorStore` instead of an inline matrix multiply: `NumpyVectorStore` (the default, exact
+brute-force search this project always did) or the optional `FaissVectorStore`/`ChromaVectorStore`
+from the vector-store comparison above. `VectorStore` existed as a standalone interface before
+this, but `Retriever` never actually used it for real search - only `scripts/vector_store_benchmark.py`
+exercised it directly. `Retriever(chunks, embedder, vector_store=FaissVectorStore(dim))` now
+changes what `search(mode="dense")` and `search(mode="hybrid")` actually do, not just how fast a
+separate benchmark runs.
+
+## Handling "I don't know" cases
+
+A retriever always returns its k best-scoring chunks, even for a question the corpus has nothing
+to do with - "best" is only relative to the rest of the corpus, so a weak match still looks like an
+ordinary result. `rag_assistant.refusal.should_answer(hits)` checks the top hit's **dense**
+(cosine) score against a measured threshold before answering at all; `guarded_answer` wraps an
+`Answerer` call and returns a fixed "I don't know" response without calling the model when the
+check fails - which also means an `LLMAnswerer` never spends an API call on a question the
+retriever had nothing for. `python -m rag_assistant ask "..."` runs this automatically now.
+
+Hybrid's own score isn't used for the gate: it comes from reciprocal rank fusion, which scores by
+*rank position* (something is always rank 1), so it stayed almost identical between genuinely
+answerable and completely unrelated questions in testing. Dense cosine similarity, bounded and
+reflecting actual closeness of match, is what the threshold is measured against instead -
+`python scripts/refusal_threshold_experiment.py` runs the real eval questions against ten
+out-of-corpus questions and reports where each lands:
+
+```
+in-corpus top-1 dense scores:      min=0.4266 max=0.9628
+out-of-corpus top-1 dense scores:  min=0.0000 max=0.9078
+(for contrast) hybrid top-1 scores: in-corpus [0.0325, 0.0328] vs out-of-corpus [0.0325, 0.0328]
+dense distributions separate cleanly: False
+chosen threshold (favors recall): 0.3839
+-> refuses 6/10 out-of-corpus questions, 0/50 genuine questions wrongly refused
+```
+
+The two distributions overlap (a handful of short, generic out-of-corpus questions score
+unusually high against an LSA space fit on this corpus's ~20 small documents), so no threshold
+separates them perfectly. The measured threshold favors recall: it sits below the weakest score
+any genuine question got, so a real question is never wrongly refused, at the cost of still
+answering some out-of-corpus questions that happen to score high. A larger or more topically
+diverse corpus would widen that gap.
+
 ## Citations in answers
 
 Both prompt templates ask the model to cite which chunk each claim came from, as `[source#index]`

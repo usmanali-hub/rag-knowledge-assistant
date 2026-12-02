@@ -13,6 +13,7 @@ demo:
 	$(PY) scripts/vector_store_benchmark.py || echo "(skipped: install the vectorstores extra for this step)"
 	$(PY) scripts/metadata_filter_demo.py
 	$(PY) scripts/grounded_prompt_demo.py
+	$(PY) scripts/refusal_threshold_experiment.py
 
 test:
 	$(PY) -m pytest -q

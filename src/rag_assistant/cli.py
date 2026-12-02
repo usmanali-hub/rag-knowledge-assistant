@@ -16,7 +16,8 @@ from .evaluate import (
     split_dev_test,
     tune_keyword_weight,
 )
-from .generate import ExtractiveAnswerer, answer_with_citations
+from .generate import ExtractiveAnswerer
+from .refusal import guarded_answer
 from .retriever import Hit, Retriever, load_corpus
 from .text import Chunk
 
@@ -72,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     retriever = Retriever(chunks, make_embedder(args.embedder, chunks, args.vector_model))
     if args.cmd == "ask":
         hits = retriever.search(args.question, args.k, args.mode)
-        cited = answer_with_citations(args.question, hits, ExtractiveAnswerer())
+        dense_hits = hits if args.mode == "dense" else retriever.search(args.question, 1, "dense")
+        cited = guarded_answer(args.question, hits, dense_hits, ExtractiveAnswerer())
         print(cited.text)
         for h in hits:
             print(f"  {h.score:.3f}  {h.chunk.id}")

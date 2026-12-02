@@ -12,6 +12,7 @@ from .categories import category_for
 from .embeddings import Embedder, HashingEmbedder
 from .loaders import iter_documents
 from .text import Chunk, chunk_words
+from .vector_store import NumpyVectorStore, VectorStore
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,25 @@ def load_corpus(
 
 
 class Retriever:
-    def __init__(self, chunks: list[Chunk], embedder: Embedder | None = None) -> None:
+    """Keyword, vector and hybrid retrieval over a list of chunks.
+
+    The dense leg of search goes through a :class:`~rag_assistant.vector_store.VectorStore`
+    (``NumpyVectorStore`` by default - the same brute-force matrix multiply this class always
+    did, now named and swappable) rather than an inline matrix multiply. ``vector_store`` was
+    built as a pluggable interface in an earlier pass but never actually wired into ``Retriever``
+    - dense and hybrid search still did their own ``self._matrix @ query`` regardless of what
+    store existed - so passing ``FaissVectorStore`` or ``ChromaVectorStore`` here had no effect on
+    search results, only on the separate benchmark script. This wires it through for real: the
+    vector store is built once from the embedded corpus at construction time and both ``dense``
+    and ``hybrid`` modes route their ranking through it.
+    """
+
+    def __init__(
+        self,
+        chunks: list[Chunk],
+        embedder: Embedder | None = None,
+        vector_store: VectorStore | None = None,
+    ) -> None:
         if not chunks:
             raise ValueError("need at least one chunk")
         self.chunks = chunks
@@ -86,10 +105,26 @@ class Retriever:
         texts = [c.text for c in chunks]
         self._bm25 = BM25(texts)
         self._matrix = self.embedder.embed(texts)
+        self._store = vector_store or NumpyVectorStore()
+        self._store.add(self._matrix)
 
     def _rank(self, scores: np.ndarray) -> list[int]:
         # Stable sort so ties keep document order, which makes results deterministic.
         return list(np.argsort(-scores, kind="stable"))
+
+    def _dense_rank_and_scores(self, query_vector: np.ndarray) -> tuple[list[int], np.ndarray]:
+        """Full best-first ranking (every chunk) and a dense per-chunk score array, via the
+        configured ``VectorStore`` - requesting all ``len(self.chunks)`` results is what makes
+        this a full ranking rather than just a top-k lookup, since hybrid fusion needs every
+        chunk's rank, not only the best few.
+        """
+        pairs = self._store.search(query_vector, k=len(self.chunks))
+        scores = np.zeros(len(self.chunks))
+        order = []
+        for i, s in pairs:
+            scores[i] = s
+            order.append(i)
+        return order, scores
 
     def search(
         self,
@@ -112,14 +147,16 @@ class Retriever:
         metadata value) would trade a larger index-build cost for a cheaper per-query one.
         """
         keyword = np.array(self._bm25.scores(query))
-        vector = self._matrix @ self.embedder.embed([query])[0]
         if mode == "bm25":
             order, score = self._rank(keyword), keyword
         elif mode == "dense":
-            order, score = self._rank(vector), vector
+            query_vector = self.embedder.embed([query])[0]
+            order, score = self._dense_rank_and_scores(query_vector)
         elif mode == "hybrid":
+            query_vector = self.embedder.embed([query])[0]
+            dense_order, _ = self._dense_rank_and_scores(query_vector)
             fused = reciprocal_rank_fusion(
-                [self._rank(keyword), self._rank(vector)], weights=[keyword_weight, 1.0]
+                [self._rank(keyword), dense_order], weights=[keyword_weight, 1.0]
             )
             score = np.array([fused.get(i, 0.0) for i in range(len(self.chunks))])
             order = self._rank(score)

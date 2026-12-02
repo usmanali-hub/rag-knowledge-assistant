@@ -35,3 +35,13 @@ def test_cli_ask_and_eval_run(capsys):
     assert "embeddings.md" in capsys.readouterr().out
     assert main(["eval"]) == 0
     assert "hybrid" in capsys.readouterr().out
+
+
+def test_cli_ask_prints_a_grounded_line_for_a_genuine_question(capsys):
+    assert main(["ask", "Why normalise vectors?"]) == 0
+    assert "grounded:" in capsys.readouterr().out
+
+
+def test_cli_ask_refuses_a_question_unrelated_to_the_corpus(capsys):
+    assert main(["ask", "How do you bake sourdough bread?"]) == 0
+    assert "I don't know" in capsys.readouterr().out
