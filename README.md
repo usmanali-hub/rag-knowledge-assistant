@@ -305,6 +305,38 @@ Filtered to category=llm:
   evaluation.md#1                category=llm
 ```
 
+## Citations in answers
+
+Both prompt templates ask the model to cite which chunk each claim came from, as `[source#index]`
+markers. The citation syntax alone doesn't prove anything - a model can emit a perfectly formatted
+citation for a chunk it was never actually given. `extract_citations(answer, hits)` closes that
+gap: it pulls every marker out of the answer and checks it against the chunks that were actually
+retrieved, marking any citation that doesn't resolve as hallucinated. `answer_with_citations`
+wraps an `Answerer` call and returns a `CitedAnswer` with the text, the checked citations, and a
+`fully_grounded` property (true only when there's at least one citation *and* every citation
+resolves - an answer with no citations at all isn't vacuously grounded, it's unchecked). `python -m
+rag_assistant ask "..."` prints a `grounded: True/False` line, or the offending ids if any citation
+is unsupported.
+
+`PROMPT` asks for *a* citation; `GROUNDED_PROMPT` (`build_grounded_prompt`) is a stricter template
+for when every sentence needs to be individually checkable - it asks for a citation after every
+factual sentence and says to drop a claim rather than state it uncited. Both share the same
+`[source#index]` syntax and context block, so `extract_citations` works against either one
+unchanged; only the completeness of what's asked for differs. `python
+scripts/grounded_prompt_demo.py` runs a correctly-cited answer and a hallucinating one through the
+same check, and prints the two prompts' instructions side by side:
+
+```
+1) Correctly cited answer:
+   text: Cosine similarity needs unit vectors. [embeddings.md#0]
+   fully_grounded: True
+
+2) Answer that cites a chunk that was never retrieved:
+   text: Cosine similarity needs unit vectors. [made-up-doc.md#99]
+   fully_grounded: False
+   hallucinated: ['made-up-doc.md#99']
+```
+
 ## Using a real model
 
 ```python

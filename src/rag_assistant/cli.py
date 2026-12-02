@@ -16,7 +16,7 @@ from .evaluate import (
     split_dev_test,
     tune_keyword_weight,
 )
-from .generate import ExtractiveAnswerer
+from .generate import ExtractiveAnswerer, answer_with_citations
 from .retriever import Hit, Retriever, load_corpus
 from .text import Chunk
 
@@ -72,9 +72,14 @@ def main(argv: list[str] | None = None) -> int:
     retriever = Retriever(chunks, make_embedder(args.embedder, chunks, args.vector_model))
     if args.cmd == "ask":
         hits = retriever.search(args.question, args.k, args.mode)
-        print(ExtractiveAnswerer().answer(args.question, hits))
+        cited = answer_with_citations(args.question, hits, ExtractiveAnswerer())
+        print(cited.text)
         for h in hits:
             print(f"  {h.score:.3f}  {h.chunk.id}")
+        if cited.hallucinated:
+            print(f"  warning: unsupported citation(s): {[c.chunk_id for c in cited.hallucinated]}")
+        else:
+            print(f"  grounded: {cited.fully_grounded}")
         return 0
 
     if args.cmd == "eval-tuned":

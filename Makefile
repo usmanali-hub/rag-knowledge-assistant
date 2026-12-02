@@ -12,6 +12,7 @@ demo:
 	$(PY) scripts/chunk_size_experiment.py
 	$(PY) scripts/vector_store_benchmark.py || echo "(skipped: install the vectorstores extra for this step)"
 	$(PY) scripts/metadata_filter_demo.py
+	$(PY) scripts/grounded_prompt_demo.py
 
 test:
 	$(PY) -m pytest -q
