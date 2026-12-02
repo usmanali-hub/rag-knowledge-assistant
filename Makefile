@@ -14,6 +14,8 @@ demo:
 	$(PY) scripts/metadata_filter_demo.py
 	$(PY) scripts/grounded_prompt_demo.py
 	$(PY) scripts/refusal_threshold_experiment.py
+	$(PY) scripts/reranking_demo.py
+	$(PY) scripts/mmr_diversity_demo.py
 
 test:
 	$(PY) -m pytest -q

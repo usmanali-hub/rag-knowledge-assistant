@@ -11,6 +11,7 @@ from .bm25 import BM25
 from .categories import category_for
 from .embeddings import Embedder, HashingEmbedder
 from .loaders import iter_documents
+from .mmr import maximal_marginal_relevance
 from .text import Chunk, chunk_words
 from .vector_store import NumpyVectorStore, VectorStore
 
@@ -126,6 +127,26 @@ class Retriever:
             order.append(i)
         return order, scores
 
+    def _score_all(self, query: str, mode: str, keyword_weight: float) -> tuple[list[int], np.ndarray]:
+        """Full best-first ranking and a per-chunk score array for every chunk, before any
+        metadata filter or k-slicing - shared by ``search`` and ``search_diverse``.
+        """
+        keyword = np.array(self._bm25.scores(query))
+        if mode == "bm25":
+            return self._rank(keyword), keyword
+        if mode == "dense":
+            query_vector = self.embedder.embed([query])[0]
+            return self._dense_rank_and_scores(query_vector)
+        if mode == "hybrid":
+            query_vector = self.embedder.embed([query])[0]
+            dense_order, _ = self._dense_rank_and_scores(query_vector)
+            fused = reciprocal_rank_fusion(
+                [self._rank(keyword), dense_order], weights=[keyword_weight, 1.0]
+            )
+            score = np.array([fused.get(i, 0.0) for i in range(len(self.chunks))])
+            return self._rank(score), score
+        raise ValueError(f"unknown mode: {mode!r}")
+
     def search(
         self,
         query: str,
@@ -146,28 +167,49 @@ class Retriever:
         large enough for that to matter, filtering before indexing (a separate ``Retriever`` per
         metadata value) would trade a larger index-build cost for a cheaper per-query one.
         """
-        keyword = np.array(self._bm25.scores(query))
-        if mode == "bm25":
-            order, score = self._rank(keyword), keyword
-        elif mode == "dense":
-            query_vector = self.embedder.embed([query])[0]
-            order, score = self._dense_rank_and_scores(query_vector)
-        elif mode == "hybrid":
-            query_vector = self.embedder.embed([query])[0]
-            dense_order, _ = self._dense_rank_and_scores(query_vector)
-            fused = reciprocal_rank_fusion(
-                [self._rank(keyword), dense_order], weights=[keyword_weight, 1.0]
-            )
-            score = np.array([fused.get(i, 0.0) for i in range(len(self.chunks))])
-            order = self._rank(score)
-        else:
-            raise ValueError(f"unknown mode: {mode!r}")
-
+        order, score = self._score_all(query, mode, keyword_weight)
         if metadata_filter:
             order = [
                 i for i in order if _matches(self.chunks[i].metadata, metadata_filter)
             ]
         return [Hit(self.chunks[i], float(score[i])) for i in order[:k]]
+
+    def search_diverse(
+        self,
+        query: str,
+        k: int = 3,
+        mode: str = "hybrid",
+        candidate_k: int = 10,
+        lambda_param: float = 0.5,
+        keyword_weight: float = 1.0,
+        metadata_filter: dict[str, str] | None = None,
+    ) -> list[Hit]:
+        """Like ``search``, but selects the final ``k`` by Maximal Marginal Relevance over the
+        top ``candidate_k`` results instead of taking the top ``k`` by score alone - trading a
+        small amount of pure relevance for results that cover more distinct ground, per
+        :mod:`rag_assistant.mmr`. ``candidate_k`` should be noticeably larger than ``k`` (there is
+        nothing to diversify among if the candidate pool is barely bigger than what's returned).
+        Returned ``Hit.score`` is each chunk's original retrieval score, not an MMR score - MMR
+        only decides *which* chunks are picked and in what order, so results stay comparable with
+        a plain ``search`` call.
+        """
+        order, score = self._score_all(query, mode, keyword_weight)
+        if metadata_filter:
+            order = [i for i in order if _matches(self.chunks[i].metadata, metadata_filter)]
+        candidate_indices = order[:candidate_k]
+        if not candidate_indices:
+            return []
+
+        scores = np.array([score[i] for i in candidate_indices])
+        lo, hi = scores.min(), scores.max()
+        # Rescale to [0, 1] so relevance sits on roughly the same scale as the bounded cosine
+        # similarities MMR trades it off against - an unbounded raw BM25/RRF score would otherwise
+        # dominate (or be dominated by) the diversity term regardless of lambda_param.
+        relevance = (scores - lo) / (hi - lo) if hi > lo else np.ones_like(scores)
+        vectors = self._matrix[candidate_indices]
+
+        selected = maximal_marginal_relevance(relevance, vectors, k, lambda_param)
+        return [Hit(self.chunks[candidate_indices[i]], float(scores[i])) for i in selected]
 
 
 def _matches(metadata: dict[str, str], metadata_filter: dict[str, str]) -> bool:

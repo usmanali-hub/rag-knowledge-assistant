@@ -305,6 +305,69 @@ Filtered to category=llm:
   evaluation.md#1                category=llm
 ```
 
+## Reranking
+
+`rerank.py`'s `OverlapReranker` is a second, more careful pass over a first-stage retriever's
+candidates - the usual retrieve-then-rerank split, except standing in for a trained cross-encoder
+with an offline lexical scorer (this sandbox's network proxy blocks huggingface.co, confirmed
+repeatedly across earlier days of this project, so a real cross-encoder model isn't reachable
+here). It scores a query/chunk pair jointly - rewarding an exact bigram phrase match much more than
+scattered individual words, and a coverage bonus for touching more of the question's distinct
+terms - which a first-stage bag-of-words score like BM25 can't see, since BM25 scores each term
+independently. `rerank(query, hits, OverlapReranker())` rescores and reorders an already-retrieved
+candidate list; `python -m rag_assistant ask "..." --rerank` fetches a wider candidate pool first
+and reranks it down to `-k`. `python scripts/reranking_demo.py` shows a real corpus query whose
+first-stage BM25 order and reranked order genuinely differ:
+
+```
+First-stage (BM25) order:
+   10.306  embeddings.md#0
+    8.008  vector-databases.md#0
+    7.918  vector-databases.md#1
+    4.233  hybrid-search.md#0
+    2.414  docker-basics.md#1
+
+After reranking (OverlapReranker, rewards exact phrase matches):
+    6.750  vector-databases.md#0
+    3.750  embeddings.md#0
+    3.750  vector-databases.md#1
+    2.500  hybrid-search.md#0
+    1.250  docker-basics.md#1
+
+order changed: True
+```
+
+## MMR / diversity retrieval
+
+Plain top-k retrieval can return several near-duplicate chunks - different windows of the same
+document, all scoring well because they all genuinely match - which spends an answer's limited
+context budget on redundant text. `mmr.py`'s `maximal_marginal_relevance` greedily builds a result
+set that trades off relevance against similarity to picks already made, so a near-duplicate of an
+already-selected chunk is penalised even when its own relevance score is high.
+`Retriever.search_diverse(query, k, candidate_k, lambda_param)` wraps a normal search with it:
+fetch a wider candidate pool, then select the final `k` by MMR instead of by score alone.
+`lambda_param=1.0` reduces to plain top-k (no diversity pressure); lower values favor spreading
+results across more distinct source documents. `python -m rag_assistant ask "..." --diverse`
+exposes it from the CLI. `python scripts/mmr_diversity_demo.py` shows a query whose plain top-4
+includes two chunks of the same document, and how MMR trades a little relevance for full source
+coverage:
+
+```
+Plain top-4 (by relevance alone):
+  0.0325  embeddings.md#0           source=embeddings.md
+  0.0325  vector-databases.md#0     source=vector-databases.md
+  0.0317  vector-databases.md#1     source=vector-databases.md
+  0.0312  hybrid-search.md#0        source=hybrid-search.md
+  distinct source documents: 3/4
+
+MMR-selected top-4 (lambda_param=0.3, favors diversity):
+  0.0325  embeddings.md#0           source=embeddings.md
+  0.0308  docker-basics.md#1        source=docker-basics.md
+  0.0312  hybrid-search.md#0        source=hybrid-search.md
+  0.0325  vector-databases.md#0     source=vector-databases.md
+  distinct source documents: 4/4
+```
+
 ## Hybrid search's vector store
 
 The dense leg of search (and so hybrid's fusion input) now goes through a pluggable

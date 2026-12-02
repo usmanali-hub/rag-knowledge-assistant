@@ -18,6 +18,7 @@ from .evaluate import (
 )
 from .generate import ExtractiveAnswerer
 from .refusal import guarded_answer
+from .rerank import OverlapReranker, rerank
 from .retriever import Hit, Retriever, load_corpus
 from .text import Chunk
 
@@ -50,6 +51,12 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("question")
     ask.add_argument("-k", type=int, default=3)
     ask.add_argument("--mode", choices=["bm25", "dense", "hybrid"], default="hybrid")
+    ask.add_argument("--rerank", action="store_true", help="rescore candidates with OverlapReranker")
+    ask.add_argument(
+        "--candidate-k", type=int, default=10, help="candidates fetched before reranking to -k"
+    )
+    ask.add_argument("--diverse", action="store_true", help="select results by MMR instead of top-k")
+    ask.add_argument("--lambda-param", type=float, default=0.5, help="MMR relevance/diversity tradeoff")
     ev = sub.add_parser("eval", help="compare retrieval modes on the labelled questions")
     ev.add_argument("--cases", default=str(ROOT / "evals" / "questions.json"))
     ev.add_argument("-k", type=int, default=3)
@@ -72,7 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     chunks = load_corpus(args.corpus)
     retriever = Retriever(chunks, make_embedder(args.embedder, chunks, args.vector_model))
     if args.cmd == "ask":
-        hits = retriever.search(args.question, args.k, args.mode)
+        if args.diverse:
+            hits = retriever.search_diverse(
+                args.question, args.k, args.mode, args.candidate_k, args.lambda_param
+            )
+        elif args.rerank:
+            candidates = retriever.search(args.question, args.candidate_k, args.mode)
+            hits = rerank(args.question, candidates, OverlapReranker())[: args.k]
+        else:
+            hits = retriever.search(args.question, args.k, args.mode)
         dense_hits = hits if args.mode == "dense" else retriever.search(args.question, 1, "dense")
         cited = guarded_answer(args.question, hits, dense_hits, ExtractiveAnswerer())
         print(cited.text)

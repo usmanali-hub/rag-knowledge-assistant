@@ -45,3 +45,13 @@ def test_cli_ask_prints_a_grounded_line_for_a_genuine_question(capsys):
 def test_cli_ask_refuses_a_question_unrelated_to_the_corpus(capsys):
     assert main(["ask", "How do you bake sourdough bread?"]) == 0
     assert "I don't know" in capsys.readouterr().out
+
+
+def test_cli_ask_rerank_flag_runs(capsys):
+    assert main(["ask", "Why normalise vectors?", "--rerank"]) == 0
+    assert "embeddings.md" in capsys.readouterr().out
+
+
+def test_cli_ask_diverse_flag_runs(capsys):
+    assert main(["ask", "Why normalise vectors?", "--diverse", "--candidate-k", "5"]) == 0
+    assert capsys.readouterr().out.strip() != ""
