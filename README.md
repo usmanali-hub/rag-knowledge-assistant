@@ -305,6 +305,49 @@ Filtered to category=llm:
   evaluation.md#1                category=llm
 ```
 
+## Query rewriting
+
+`query_rewrite.py` turns one query into several, deterministically and offline (no LLM call - a
+real rewriter would normally ask a model to paraphrase, but this sandbox has no provider API key,
+and this corpus's gap is specific enough that explicit rules cover it): **abbreviation expansion**
+(`ABBREVIATIONS`, a small hand-written dictionary specific to this corpus's own vocabulary - "RAG"
+vs. "retrieval augmented generation", "LLM" vs. "large language model", and similarly for CI/CD,
+k8s, API - since BM25 and the hashing embedder both match on exact tokens and a query using one
+form can miss a passage using the other) and **decomposition** (splitting a query joining two
+questions with "and"/"vs"/"versus" into separate sub-questions, each searched on its own).
+`Retriever.search_rewritten(query, k, mode)` runs every variant and fuses the rankings with the
+same `reciprocal_rank_fusion` hybrid search already uses for BM25/dense - multiple query rewrites
+merged the same way multiple retrieval modes already are. `python -m rag_assistant ask "..."
+--rewrite` exposes it from the CLI.
+
+`evals/golden_questions.json` is a 30-question set built specifically to measure this: 10
+abbreviation-style questions, 10 decomposed ("X and Y") questions, and 10 plain questions as a
+control. `python scripts/query_rewrite_experiment.py` runs plain `search` against
+`search_rewritten` on each group:
+
+```
+abbreviation (10 questions):
+  plain      recall@3=0.900  mrr=0.850
+  rewritten  recall@3=0.900  mrr=0.850
+decomposition (10 questions):
+  plain      recall@3=1.000  mrr=0.950
+  rewritten  recall@3=0.800  mrr=0.750
+plain (10 questions):
+  plain      recall@3=1.000  mrr=1.000
+  rewritten  recall@3=1.000  mrr=1.000
+```
+
+Measured, not assumed - and the honest result is mixed, not a clean win. Abbreviation expansion
+makes no difference here: this corpus's own documents spell out both forms close together (e.g.
+rag-basics.md's first sentence contains both "RAG" and "retrieval-augmented generation"), so plain
+hybrid search already has direct term overlap with either phrasing. Decomposition is actively
+worse on this eval set: plain hybrid search already finds both halves of a two-part question
+within the top 3 on this small, low-ambiguity 20-document corpus, and splitting the query into two
+separately-scored searches then fusing dilutes rank compared to one search that naturally surfaces
+both topics together. Rewriting would likely help more on a larger or more ambiguous corpus where a
+single query's term overlap is weaker to begin with; on this one, it's a feature worth having for
+corpora where its premise holds, not a universal improvement, and `--rewrite` isn't the default.
+
 ## Reranking
 
 `rerank.py`'s `OverlapReranker` is a second, more careful pass over a first-stage retriever's

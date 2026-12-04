@@ -12,6 +12,7 @@ from .categories import category_for
 from .embeddings import Embedder, HashingEmbedder
 from .loaders import iter_documents
 from .mmr import maximal_marginal_relevance
+from .query_rewrite import rewrite_queries
 from .text import Chunk, chunk_words
 from .vector_store import NumpyVectorStore, VectorStore
 
@@ -173,6 +174,32 @@ class Retriever:
                 i for i in order if _matches(self.chunks[i].metadata, metadata_filter)
             ]
         return [Hit(self.chunks[i], float(score[i])) for i in order[:k]]
+
+    def search_rewritten(
+        self,
+        query: str,
+        k: int = 3,
+        mode: str = "hybrid",
+        keyword_weight: float = 1.0,
+        metadata_filter: dict[str, str] | None = None,
+    ) -> list[Hit]:
+        """Search every variant of ``query`` from :func:`~rag_assistant.query_rewrite.rewrite_queries`
+        (the original, an abbreviation-expanded form, and/or decomposed sub-questions) and fuse
+        their rankings with :func:`reciprocal_rank_fusion` - the same mechanism already used to
+        combine BM25 and dense rankings into hybrid search, now combining several *queries'*
+        rankings instead of several *modes'* rankings against one query.
+
+        When ``rewrite_queries`` returns just the original query unchanged (no abbreviation or
+        connective found), this is equivalent to a plain ``search`` call, just slightly more
+        expensive for the no-op fusion over a single ranking.
+        """
+        variants = rewrite_queries(query)
+        orders = [self._score_all(variant, mode, keyword_weight)[0] for variant in variants]
+        fused = reciprocal_rank_fusion(orders)
+        order = sorted(fused, key=lambda i: -fused[i])
+        if metadata_filter:
+            order = [i for i in order if _matches(self.chunks[i].metadata, metadata_filter)]
+        return [Hit(self.chunks[i], fused[i]) for i in order[:k]]
 
     def search_diverse(
         self,

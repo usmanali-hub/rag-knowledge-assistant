@@ -16,6 +16,7 @@ demo:
 	$(PY) scripts/refusal_threshold_experiment.py
 	$(PY) scripts/reranking_demo.py
 	$(PY) scripts/mmr_diversity_demo.py
+	$(PY) scripts/query_rewrite_experiment.py
 
 test:
 	$(PY) -m pytest -q

@@ -56,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
         "--candidate-k", type=int, default=10, help="candidates fetched before reranking to -k"
     )
     ask.add_argument("--diverse", action="store_true", help="select results by MMR instead of top-k")
+    ask.add_argument(
+        "--rewrite", action="store_true", help="fuse results across query rewrites (abbreviations/decomposition)"
+    )
     ask.add_argument("--lambda-param", type=float, default=0.5, help="MMR relevance/diversity tradeoff")
     ev = sub.add_parser("eval", help="compare retrieval modes on the labelled questions")
     ev.add_argument("--cases", default=str(ROOT / "evals" / "questions.json"))
@@ -86,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.rerank:
             candidates = retriever.search(args.question, args.candidate_k, args.mode)
             hits = rerank(args.question, candidates, OverlapReranker())[: args.k]
+        elif args.rewrite:
+            hits = retriever.search_rewritten(args.question, args.k, args.mode)
         else:
             hits = retriever.search(args.question, args.k, args.mode)
         dense_hits = hits if args.mode == "dense" else retriever.search(args.question, 1, "dense")
