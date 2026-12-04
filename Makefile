@@ -17,6 +17,7 @@ demo:
 	$(PY) scripts/reranking_demo.py
 	$(PY) scripts/mmr_diversity_demo.py
 	$(PY) scripts/query_rewrite_experiment.py
+	$(PY) scripts/rag_eval_report.py
 
 test:
 	$(PY) -m pytest -q

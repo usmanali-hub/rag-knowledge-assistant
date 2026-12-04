@@ -43,6 +43,31 @@ def evaluate(
     return {f"recall@{k}": hits_at_k / n, "mrr": reciprocal / n}
 
 
+def hit_rate_sweep(
+    search: Callable[[str, int], list[Hit]], cases: list[Case], ks: tuple[int, ...] = (1, 3, 5, 10)
+) -> dict[int, float]:
+    """Retrieval hit rate (recall@k by another name - same "any relevant source in the top k"
+    definition as ``evaluate``'s ``recall@k``) at every k in ``ks`` in one pass, so a report can
+    show how coverage improves as k grows instead of only a single fixed k.
+
+    Searching once at ``max(ks)`` and slicing down, rather than calling ``search`` separately per
+    k, assumes every mode here returns a stable top-k prefix (true for every ``Retriever.search*``
+    method in this project: a smaller k is always a prefix of a larger one's results).
+    """
+    if not ks:
+        raise ValueError("need at least one k")
+    max_k = max(ks)
+    hits_at: dict[int, int] = dict.fromkeys(ks, 0)
+    for case in cases:
+        relevant = set(case["sources"])
+        hits = search(case["question"], max_k)
+        for k in ks:
+            if first_relevant_rank(hits[:k], relevant) is not None:
+                hits_at[k] += 1
+    n = len(cases)
+    return {k: hits_at[k] / n for k in ks}
+
+
 def load_cases(path: str | Path) -> list[Case]:
     return cast(list[Case], json.loads(Path(path).read_text(encoding="utf-8")))
 

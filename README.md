@@ -305,6 +305,43 @@ Filtered to category=llm:
   evaluation.md#1                category=llm
 ```
 
+## RAG eval: retrieval hit rate and faithfulness
+
+Two additions tying retrieval and generation metrics together, run as one combined report:
+
+**Retrieval hit rate at several k.** `evaluate.hit_rate_sweep(search, cases, ks)` is the same
+"relevant source somewhere in the top k" definition `evaluate.evaluate`'s `recall@k` already uses,
+swept across several k values (1/3/5/10 by default) in one pass instead of one fixed k, so a report
+shows how coverage improves (or plateaus) as k grows, per mode.
+
+**Faithfulness.** Day 44's citation checking only confirms a `[source#index]` marker resolves to a
+chunk that was genuinely retrieved - it can't catch a citation that points at a real chunk while
+misrepresenting what that chunk says. `faithfulness.answer_faithfulness(answer_text, hits)` checks
+the content: it splits the answer into cited sentences and scores how much of each sentence's own
+vocabulary actually appears in the chunk it cites (a lexical stand-in for a trained NLI/entailment
+model, the same "name and document the substitute" approach as `rerank.OverlapReranker`, since this
+sandbox has no model access for a real entailment classifier either).
+
+`python scripts/rag_eval_report.py` runs both over the real eval set, plus a scripted
+hallucinating answer shown for contrast:
+
+```
+Retrieval hit rate (n=50 questions):
+  mode     hit@1   hit@3   hit@5   hit@10
+  bm25     0.740   0.920   0.920   0.920
+  dense    0.660   0.920   0.920   0.940
+  hybrid   0.700   0.920   0.920   0.940
+
+ExtractiveAnswerer faithfulness over 50 eval questions: 1.000
+(for contrast) a scripted hallucinating answer against a real chunk scores: 0.000
+```
+
+`ExtractiveAnswerer` scoring a perfect 1.000 is a sanity check, not a surprising result: it
+literally copies a retrieved sentence verbatim, so it can only ever cite text that supports
+itself. The real value of the metric shows up for anything that *isn't* pure extraction - an
+`LLMAnswerer`'s paraphrased or synthesized text, where "cited the right chunk" and "faithfully
+represented what it says" can genuinely come apart, as the scripted example demonstrates.
+
 ## Query rewriting
 
 `query_rewrite.py` turns one query into several, deterministically and offline (no LLM call - a
