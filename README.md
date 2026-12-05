@@ -574,6 +574,66 @@ candidate against the query) but all four are still sub-millisecond on a corpus 
 of the refusal gate's dense search dominates more than any one strategy's own overhead here, so none of
 these differences would be worth optimizing before growing the corpus.
 
+## Caching and cost control
+
+`cache.py`'s `CachedAnswerer` wraps any `Answerer` with an LRU cache keyed on `(question, retrieved
+chunk ids)` - not the question alone, since the same question retrieving different chunks (a
+different mode, strategy, or a corpus update) deserves a different cached answer. `ExtractiveAnswerer`
+is free, so caching it saves nothing; the real target is `LLMAnswerer`, where a cache hit skips a
+paid API call entirely. `scripts/cost_control_demo.py` runs a small batch of FAQ-style traffic (some
+questions repeated, as real usage looks) through a cached, call-counting stand-in for a paid LLM:
+
+```
+questions asked: 7
+actual LLM calls made: 3
+cache hits: 4, misses: 3, hit rate: 57%
+estimated cost avoided at $0.002/call: $0.0080
+```
+
+The Streamlit UI (below) wraps its answerer in the same cache per browser session and shows the
+live hit rate and an estimated dollar savings in the sidebar - session-scoped, not shared across
+everyone using the app, since a cache shared between people would answer one person's question from
+another person's cached entry.
+
+## History-aware retrieval
+
+A follow-up question in conversation ("What about that?", "How does it handle that?") often carries
+almost no retrievable vocabulary of its own - a person following the conversation knows what "that"
+refers to, but the retriever only ever sees individual words against the corpus. `history.py`'s
+`contextualize_query` is a lexical stand-in for what a real multi-turn system does with an LLM call
+(rewrite the follow-up as a standalone question): when a question opens with a pronoun/demonstrative/
+connective ("it", "that", "and", ...) or is short, it splices in the previous question's words before
+retrieval. Named plainly as an approximation (same category as `OverlapReranker` for a cross-encoder
+and `sentence_faithfulness` for an entailment model) - it will miss a follow-up referencing something
+several turns back or phrased as a rephrasing rather than a reference, which only a real model would
+catch.
+
+Question words ("what", "how", "why", ...) are deliberately *not* treated as a follow-up signal,
+since they open plenty of genuinely standalone questions ("Why normalise vectors to unit length?")
+and would misfire constantly if they were. `scripts/history_aware_demo.py` shows the effect on this
+corpus: the literal follow-up "What about that?" after "What is BM25?" retrieves unrelated chunks on
+its own, but once expanded with the prior question's words it retrieves the right ones:
+
+```
+Turn 2 (as typed): "What about that?"
+Turn 2 (contextualized): "What about that? What is BM25?"
+
+Retrieved from the literal follow-up:
+    0.033  agents.md#0
+    0.032  agents.md#1
+    0.032  api-design.md#0
+
+Retrieved from the contextualized follow-up:
+    0.033  bm25.md#0
+    0.032  bm25.md#1
+    0.031  caching.md#0
+
+retrieval changed: True
+```
+
+The Streamlit UI keeps a per-session conversation history and applies this automatically (toggle in
+the sidebar), showing the expanded query it actually searched for when one is used.
+
 ## Design decisions
 
 - **Retrieval is measured before generation is tuned.** If the right chunk never reaches the prompt, no prompt can fix it.
