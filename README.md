@@ -540,6 +540,40 @@ print(answerer.answer(question, retriever.search(question, k=3)))
 The prompt tells the model to answer only from the context, say when it doesn't know, and cite sources.
 Retrieved text is treated as untrusted data (see `data/corpus/prompt-safety.md`).
 
+## Streamlit UI
+
+`streamlit run src/rag_assistant/app.py` (needs `pip install -e ".[ui]"`) gives a small browser UI over the
+same pipeline the CLI drives: pick a search mode and an optional retrieval strategy (reranking, MMR
+diversity, query rewriting), ask a question, and see the cited sources with their scores. It runs
+`guarded_answer` the same way `cli.py ask` does, so an out-of-corpus question gets "I don't know" in the
+UI too rather than a confident-looking wrong answer.
+
+There's no way to click through a live browser from this environment, so the app is tested with
+Streamlit's own `AppTest` harness (`tests/test_app.py`), which runs the script headlessly and inspects the
+resulting widgets, plus direct tests of `run_pipeline()` - the function that actually does retrieval and
+answering, independent of anything Streamlit-specific.
+
+## Latency of the newer retrieval strategies
+
+`scripts/latency_benchmark.py` times plain `Retriever.search` across bm25/dense/hybrid and corpus scale.
+It says nothing about the retrieval strategies added since (reranking, MMR diversity, query rewriting),
+each of which wraps or replaces that same `search()` call with extra work. `scripts/pipeline_latency_profile.py`
+times each strategy end to end - retrieval plus the `guarded_answer` refusal check every one of them also
+pays for - against plain hybrid search as a baseline, on this corpus (lsa embedder, k=3, candidate_k=10,
+5 repeats of the 50 labelled questions, this machine):
+
+| strategy | p50 (ms) | p95 (ms) | vs. plain hybrid (p50) |
+|---|---|---|---|
+| plain | 0.19 | 0.27 | baseline |
+| rerank | 0.51 | 0.65 | 2.6x |
+| diverse | 0.30 | 0.46 | 1.5x |
+| rewrite | 0.35 | 0.59 | 1.8x |
+
+Reranking costs the most relative to plain search (it fetches a wider candidate pool, then rescores every
+candidate against the query) but all four are still sub-millisecond on a corpus this size - the fixed cost
+of the refusal gate's dense search dominates more than any one strategy's own overhead here, so none of
+these differences would be worth optimizing before growing the corpus.
+
 ## Design decisions
 
 - **Retrieval is measured before generation is tuned.** If the right chunk never reaches the prompt, no prompt can fix it.

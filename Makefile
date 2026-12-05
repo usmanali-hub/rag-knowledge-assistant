@@ -18,6 +18,7 @@ demo:
 	$(PY) scripts/mmr_diversity_demo.py
 	$(PY) scripts/query_rewrite_experiment.py
 	$(PY) scripts/rag_eval_report.py
+	$(PY) scripts/pipeline_latency_profile.py --repeats 3
 
 test:
 	$(PY) -m pytest -q
